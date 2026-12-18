@@ -1,4 +1,4 @@
-from langchain_core.messages import AIMessage, SystemMessage
+from langchain_core.messages import SystemMessage #, AIMessage
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, MessagesState, StateGraph
@@ -17,10 +17,45 @@ SYSTEM_PROMPT = (
 
 def build_agent(model=None):
     # TODO(Q4): 도메인 함수를 Tool로 등록하고 ChatOpenAI에 bind_tools로 연결한다.
+    tools=[]
+    for t in DOMAIN_TOOLS:
+        tools.append(tool(t.__name__, t))
+    
+    if model is None:
+        model = ChatOpenAI(model="gpt-6-luna")
 
+    tool_binded_model = model.bind_tools(tools= tools)
     
 
     # TODO(Q4): MessagesState를 받아 모델을 호출하고 응답 메시지를 반환하는 노드를 작성한다.
+    def llm_with_tool(state: MessagesState):
+        messages = [SystemMessage(content=SYSTEM_PROMPT)] + state["messages"]
+        response = tool_binded_model.invoke(messages)
+        return {"messages" : [response]}
+
+    
+    builder = StateGraph(MessagesState)
+
+    builder.add_node("tools", ToolNode(tools, handle_tool_errors=True))  
+    builder.add_node("LLM", llm_with_tool)
+
     # TODO(Q4): 마지막 AI 응답에 tool_calls가 있으면 tools, 없으면 END를 선택한다.
+
+    def should_continue(state : MessagesState):
+        #가장 최신 응답
+        response = state["messages"][-1]
+
+        if response.tool_calls:
+            return "tools"
+        return END
+ 
     # TODO(Q4): START → 모델, 모델 → 도구 또는 END, 도구 → 모델을 연결하고 컴파일한다.
-    raise NotImplementedError("agent.py의 LangGraph TODO를 작성하세요.")
+    builder.add_edge(START, "LLM")
+    builder.add_conditional_edges("LLM", should_continue)
+    builder.add_edge("tools" , "LLM")
+        
+    # raise NotImplementedError("agent.py의 LangGraph TODO를 작성하세요.")
+
+    return builder.compile()
+
+
